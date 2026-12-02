@@ -9,6 +9,7 @@ layout(location = 0) out vec4 outColor;
 layout(push_constant) uniform PushConstants {
     float time;
     int useNonTrivial;
+    int shadowMapIndex;
 } pc;
 
 struct PointLight {
@@ -31,6 +32,9 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4 dirColor;
     uint pointLightCount;
     uint spotLightCount;
+    int shadowSpotIndex;
+    uint directionalShadows;
+    mat4 shadowViewProj[2];
 } scene;
 
 layout(set = 0, binding = 1) readonly buffer PointLights {
@@ -41,6 +45,8 @@ layout(set = 0, binding = 2) readonly buffer SpotLights {
     SpotLight lights[];
 } spotLights;
 
+layout(set = 0, binding = 3) uniform sampler2DShadow shadowMaps[2];
+
 layout(set = 1, binding = 0) uniform ModelUBO {
     mat4 model;
     vec4 albedo;
@@ -50,6 +56,28 @@ layout(set = 1, binding = 0) uniform ModelUBO {
 layout(set = 1, binding = 1) uniform sampler2D albedoTexture;
 layout(set = 1, binding = 2) uniform sampler2D specularTexture;
 layout(set = 1, binding = 3) uniform sampler2D emissiveTexture;
+
+float shadowVisibility(sampler2DShadow shadowMap, mat4 lightViewProj) {
+    vec4 clipPos = lightViewProj * vec4(fragWorldPos, 1.0);
+    if (clipPos.w <= 0.0)
+        return 1.0;
+
+    vec3 ndc = clipPos.xyz / clipPos.w;
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    if (ndc.z <= 0.0 || ndc.z >= 1.0 ||
+        any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+        return 1.0;
+
+    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
+    float visibility = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 sampleUV = uv + vec2(x, y) * texel;
+            visibility += textureLod(shadowMap, vec3(sampleUV, ndc.z), 0.0);
+        }
+    }
+    return visibility / 9.0;
+}
 
 void main() {
     vec3 N = normalize(fragNormal);
@@ -86,7 +114,9 @@ void main() {
         float spec = pow(max(dot(N, H), 0.0), model.specular.a);
 
         vec3 lightColor = scene.dirColor.rgb * scene.dirDirection.w;
-        color += (diff * baseColor + spec * model.specular.rgb * specMask) * lightColor;
+        float visibility = scene.directionalShadows != 0u
+            ? shadowVisibility(shadowMaps[0], scene.shadowViewProj[0]) : 1.0;
+        color += (diff * baseColor + spec * model.specular.rgb * specMask) * lightColor * visibility;
     }
 
     for (uint i = 0u; i < scene.pointLightCount; ++i) {
@@ -134,8 +164,12 @@ void main() {
             vec3 H = normalize(L + V);
             float spec = pow(max(dot(N, H), 0.0), model.specular.a);
 
-            color += (diff * baseColor + spec * model.specular.rgb * specMask)
-                   * lightColor * att * spotFactor;
+            if (spotFactor > 0.0 && rangeFactor > 0.0) {
+                float visibility = int(i) == scene.shadowSpotIndex
+                    ? shadowVisibility(shadowMaps[1], scene.shadowViewProj[1]) : 1.0;
+                color += (diff * baseColor + spec * model.specular.rgb * specMask)
+                       * lightColor * att * spotFactor * visibility;
+            }
         }
     }
 

@@ -11,6 +11,7 @@ layout(location = 2) out vec3 fragWorldPos;
 layout(push_constant) uniform PushConstants {
     float time;
     int useNonTrivial;
+    int shadowMapIndex;
 } pc;
 
 layout(set = 0, binding = 0) uniform SceneUBO {
@@ -21,6 +22,9 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4 dirColor;
     uint pointLightCount;
     uint spotLightCount;
+    int shadowSpotIndex;
+    uint directionalShadows;
+    mat4 shadowViewProj[2];
 } scene;
 
 layout(set = 1, binding = 0) uniform ModelUBO {
